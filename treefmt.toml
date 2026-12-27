@@ -1,0 +1,7 @@
+# Run `treefmt` to format every file, or `treefmt <path>` for one file.  The dev
+# shell in flake.nix provides the formatters.
+
+[formatter.org-fmt]
+command = "org-fmt"
+options = ["--in-place"]
+includes = ["*.org"]
