@@ -9,3 +9,6 @@
 *.chitubox
 *.gcode
 *.photons
+
+# Renders from dice-staging-bins.scad and similar.
+out/

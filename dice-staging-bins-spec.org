@@ -1,0 +1,314 @@
+#+title:     Dice Staging Bins Design Spec
+#+language:  en
+
+Parametric, Gridfinity-compatible bins that hold a 40k unit's attack dice
+between activations.  Each bin is a "magazine" for one unit (or one attached
+leader / wargear piece).  Dice stay loaded, sorted by color per weapon profile.
+Casualties remove dice.  Shooting is "scoop the bin, roll."  Nothing is
+recounted.
+
+Built in OpenSCAD on top of an existing parametric Gridfinity library (in this
+repo).
+
+* Settled design decisions
+
+These are decided.  Don't relitigate without a reason.
+
+- *Modular per unit.* One bin per unit, leader, or swappable wargear piece
+  (e.g., Guardian bin, Farseer bin, weapon-platform bin).  "Attached" means
+  "sitting next to each other on the baseplate."  Lists change by rearranging
+  bins, not reprinting.
+- *V-troughs, not square cells.* Each lane is a 90 degree V (45 degree walls).
+  A cube die sits edge-down with two faces on the walls.  It self-centers, can't
+  rotate, and has one degree of freedom: sliding along the lane (abacus motion).
+- *One row per model.* Lanes run in parallel.  Position /k/ across all lanes =
+  model /k/.  Removing a casualty = pulling one row.  The bin doubles as a
+  casualty tracker.
+- *Variable-shot weapons get a 2x3 block* (two parallel lanes x 3 positions
+  each), loaded with the max (6).  After rolling the D6 for shot count, remove
+  the excess.  A 2x3 arrangement can be read without counting, like die pips.  A
+  single lane of 6 can't.
+- *Situational bonus attacks* (e.g., Blast) get their own short segment beside
+  the base block, so the baseline shape stays intact.
+- *Relief channel at the V bottom.* A printed V can't come to a true point, and
+  dice have rounded edges.  Without relief, the die's edge rests on the bottom
+  before its faces touch the walls, and it wobbles.  The faces must carry the
+  load.
+- *Scoop ramp at one end of each lane.* The V floor ramps up to the rim so dice
+  can be slid apart and pinched, or pushed out.
+- *Casualty peg on the center ridge* between the two lanes of a model-row bin.
+  One peg marks both lanes.  The peg sits in the *first dead position* and marks
+  where to refill to after a volley comes back from the dice tray.  Pegs are
+  *1.75mm filament offcuts*.
+- *No stacking lip.* It gets in the way of scooping.
+- *Approach:* solid bin minus cutouts.  Do not use the library's built-in
+  compartment/divider system.
+- *Test coupon before any full bin* (see [[*Test coupon (print first)]]).
+
+* Geometry
+
+All dimensions in mm.  Every value below is a named parameter.  Defaults assume
+nominal 12mm dice; *measure the actual dice first* (question 1 in
+[[*Open questions]]).
+
+** Die-in-V derivation
+
+For a cube of edge ~s~ sitting edge-down in a 90 degree V (cross-section =
+square rotated 45 degrees, corner at the V vertex):
+
+| Quantity                     | Formula                          | s = 12 |
+|------------------------------+----------------------------------+--------|
+| Center height above vertex   | ~a = s/sqrt(2)~                  |  8.485 |
+| Widest point (full width)    | ~s*sqrt(2)~, at height ~a~       |  16.97 |
+| Top edge height above vertex | ~s*sqrt(2)~                      |  16.97 |
+| Half-width at height ~h~     | ~h~ for ~h <= a~; ~2a - h~ above |      - |
+
+With trough depth ~d = 7~:
+
+- Opening width at rim = ~2d~ = 14.
+- Wall contact length per face = ~d*sqrt(2)~ = 9.9 (about 82% of the face).
+- Die protrudes above rim = ~s*sqrt(2) - d~, about 10 (enough to grip).
+
+** Lane pitch (center-to-center across X)
+
+Lane pitch is set by *peg clearance*, not die-to-die clearance.  The widest
+point of a die (height ~a~) is about 1.5mm /above/ the rim, so a die sliding
+along its lane overhangs the center ridge.  A peg standing on the ridge must
+stay out of that sweep:
+
+#+begin_example
+p >= 2 * (a + r_peg + c)
+  = 2 * (8.485 + 0.875 + 0.4) = 19.52  ->  p = 20
+#+end_example
+
+Die-to-die clearance alone would only need ~p >= s*sqrt(2)~, about 17.  An
+earlier estimate of 18 *collides with the peg*.  Use 20.
+
+At ~p = 20~, ~d = 7~:
+
+- Center ridge land at rim = ~p - 2d~ = 6 -> peg hole walls about 2.0 each side
+- Two lanes in a 1-unit-wide bin (41.5 outer): outer land = (41.5 - 34)/2 = 3.75
+- Outer die extent from bin center = 10 + 8.485 = 18.49 < 20.75 (dice don't
+  overhang neighboring bins)
+
+** Along-lane layout (Y)
+
+- Position pitch along lane: ~s_axis = s + 0.15~ (slack so positions don't drift
+  relative to peg holes)
+- Position /k/ center: ~y_k = y_start + s_axis*(k - 0.5)~
+- Closed-end wall: ~end_wall = 1.5~
+- Segment divider (solid block across the V, up to rim): ~divider_w = 1.5~
+- Scoop ramp at the open end: V floor rises linearly from full depth to rim over
+  ~scoop_len = 15~ (about a 25 degree slope)
+
+** Relief channel
+
+- Box centered on the theoretical V vertex, running the full lane length
+- ~relief_w = 1.6~; spans from ~relief_depth = 1.0~ below the vertex up to
+  ~relief_w/2~ above it.  The upper part replaces the region where the V is
+  narrower than the slot, which is exactly where a slicer fills in the point.
+- Die position is defined by the walls, not the floor.  The relief only gives
+  the edge room.  Cost: about 0.8 of the 9.9 wall contact length, which is
+  negligible.
+
+** Peg holes
+
+- On the ridge between the paired lanes, at position centers ~y_k~
+- ~peg_hole_d = 1.95~ (tune 1.85 to 2.05 on the coupon), ~peg_hole_depth = 6~,
+  ~$fn~ about 24
+- Holes at positions *k = 2 ... N+1*.  A peg in hole /k/ means rows /k...N/ are
+  dead (k-1 models alive).  Hole /N+1/ is "full strength / parking."  It falls
+  in the scoop zone, where the ridge is wider, so it fits.
+- Peg: 1.75mm filament, contrasting color, standing about 5 to 8 above the rim,
+  optional melted blob as a handle
+
+** Vertical budget
+
+The cutouts need, below the bin's top surface:
+
+#+begin_example
+d + relief_depth + floor_min = 7 + 1.0 + 1.2 = 9.2
+#+end_example
+
+measured from the top of the Gridfinity base profile.  *Check the library's
+height convention* (what a height unit measures, base profile height) and pick
+the smallest height unit that satisfies this.  Expected default: 3u (2u may be
+marginal).
+
+** Lanes per bin width
+
+#+begin_example
+max_lanes = floor((W_out - 2*land_min - 2d) / p) + 1,   land_min = 2
+#+end_example
+
+- 1 unit wide (41.5): 2 lanes
+- 2 units wide (83.5): 4 lanes
+
+** Bin length (Y units)
+
+#+begin_example
+L_needed = end_wall + sum(segment positions * s_axis) + sum(dividers)
+         + scoop_len
+units_y  = ceil((L_needed + 0.5) / 42)
+#+end_example
+
+Compute this from the bin definition.  Don't hand-pick unit counts.
+
+* Data model
+
+Bins should be data-driven so new units are configs, not code.  OpenSCAD has no
+records; positional nested lists with named index constants are fine.
+
+#+begin_example
+bin = {
+  name,
+  units_x,              // usually computed from lane count
+  lanes: [              // parallel lanes, left to right
+    [segment, segment, ...],   // each segment = number of positions
+    ...
+  ],
+  peg_ridge: [i, i+1] | none   // which lane pair gets peg holes
+}
+#+end_example
+
+- Segments in a lane are separated by dividers, filled from the closed end.
+- Segments in parallel lanes that form a block (2x3) must have equal lengths so
+  dividers align.
+- Each lane ends in its own scoop ramp.
+- Selected at render time via ~-D 'preset="guardians"'~.
+
+* Initial bin catalogue
+
+Unit details came from conversation, not datasheets.  *Verify weapons and attack
+counts against current datasheets* (11th edition may differ from 10th).
+
+- *Guardian Defenders*
+  - Lanes x segments :: 2 lanes x [10] (catapult color, 2 shots/model)
+  - Peg :: lanes 1-2
+  - Computed size :: 1 x 4 (needs about 138; 1x3 is 125.5)
+  - Notes :: About 30mm spare.  See question 2 in [[*Open questions]].
+- *Farseer*
+  - Lanes x segments :: Lane A: [3 storm][1 pistol]; Lane B: [3 storm][2 bonus]
+  - Peg :: none
+  - Computed size :: 1 x 2 (about 79)
+  - Notes :: Storm = 2x3 variable block.  Pistol uses catapult color (same
+    profile, rolls with Guardians).  Bonus = Blast extras, if the weapon has
+    Blast.
+- *Weapon platform, bright lance*
+  - Lanes x segments :: 1 lane x [1]
+  - Peg :: none
+  - Computed size :: 1 x 1 (about 29)
+- *Weapon platform, AML*
+  - Lanes x segments :: one segment per fire mode; any variable-shot mode -> 2x3
+    block
+  - Peg :: none
+  - Computed size :: compute
+  - Notes :: Verify AML profiles.
+
+* Implementation approach
+
+1. *Inspect the Gridfinity library first.* *Don't call library modules from
+   memory.* Gridfinity libraries (e.g., gridfinity-rebuilt) have renamed modules
+   and parameters across versions.  Use what's actually in this file.  Before
+   writing geometry, identify and report:
+   - the module that produces the base/foot profile (and magnet/screw-hole
+     options)
+   - the height convention (what a height unit measures, base profile height)
+   - how to disable the stacking lip
+   - outer dimensions/corner radius the library uses for bin bodies
+2. *Preferred composition:* use the library only for the *base/feet*.  Build the
+   body as your own rounded-rectangle block on top, at the library's standard
+   footprint (~42*n - 0.5~) and corner radius.  Then ~difference()~ the cutouts
+   out of the body.  This keeps library coupling to one call and avoids fighting
+   its compartment system.  If the library cleanly supports a solid lipless bin,
+   using it whole is fine.  Say which you chose and why.
+3. *Cutter modules:*
+   - ~v_lane(length)~: a cube rotated 45 degrees about the lane axis, positioned
+     so its top corner region produces a 90 degree V of depth ~d~ at the bin
+     top.  Extend it above the top surface by at least an epsilon so the cut is
+     clean.
+   - ~relief(length)~: thin box around the vertex (see [[*Relief channel]]).
+   - ~scoop(...)~: ~hull()~ of the full-depth V cross-section at the lane end
+     and a degenerate (zero-depth) section at ~scoop_len~ further along.
+   - Dividers: leave material across segment boundaries, i.e., cut each segment
+     separately.
+   - ~peg_holes(...)~: cylinders on the ridge centerline at ~y_k~.
+4. *Epsilon overlap* (~eps = 0.01~) on all cutters to avoid coincident faces and
+   zero-thickness skins.
+5. *Assertions* (fail loudly at render time):
+   - ~p >= 2*(s/sqrt(2) + r_peg + c)~ (peg sweep clearance)
+   - ~p - 2d >= peg_hole_d + 2*1.2~ (ridge can hold the peg hole)
+   - outer lane center + ~s/sqrt(2)~ <= ~W_out/2~ (no overhang into neighbor
+     bins)
+   - vertical budget fits above the base (see [[*Vertical budget]])
+   - ~L_needed <= units_y*42 - 0.5~
+   - parallel segments forming a block have equal lengths
+6. *~echo()~ derived values* per preset: ~a~, ~p~, ridge land, outer land,
+   ~L_needed~, ~units_x~, ~units_y~, body height, floor thickness under the
+   relief.
+
+* Verification loop
+
+OpenSCAD CLI, headless (~xvfb-run -a~ if needed for PNG output).
+
+** Geometry + warnings
+
+#+begin_src sh
+openscad --hardwarnings -D 'preset="guardians"' -o out/guardians.stl \
+  dice_bins.scad
+#+end_src
+
+Treat any ~WARNING~ (unknown module, unknown variable, etc.) as a failure.
+That's how library API mismatches show up.
+
+** Renders to inspect
+
+Use ~-o out/x.png --imgsize=1200,900 --viewall --autocenter~, plus ~--camera~ as
+needed:
+
+- Iso and top-down PNGs of each preset.
+- *Cross-section debug preset:* ~projection(cut=true)~ perpendicular to the
+  lanes at a position center, with 2D ghost dice (rotated squares of edge ~s~)
+  and the peg circle overlaid.  This is the single best check that the clearance
+  math in [[*Geometry]] matches the geometry.
+- *Ghost-dice preview:* a ~show_dice~ flag that places colored cubes at every
+  position.  Use preview mode (no ~--render~) so colors show in the PNG.
+
+** Reporting
+
+Look at the PNGs before reporting success.  Report the echoed values alongside
+them.
+
+* Test coupon (print first)
+
+A flat block, *no Gridfinity base* (faster to print and iterate):
+
+- 2 lanes x 3 positions at ~p = 20~, with scoop ramp
+- Ridge peg holes at 1.85 / 1.95 / 2.05mm (labeled by small emboss or notch
+  count)
+- Relief at default; if dice wobble, reprint with ~relief_depth~ 1.4
+
+Check: dice seat on their faces with no rocking; dice slide end-to-end without
+catching on layer lines; pegs hold but pull out by hand; the peg doesn't touch a
+die sliding past it.
+
+*Print orientation:* base down.  45 degree walls are self-supporting, and the
+layer lines run parallel to the lanes, so dice slide along the ridges instead of
+catching on them.
+
+* Open questions
+
+1. *Actual die dimensions.* Measure the edge length with calipers across several
+   dice from the bricks you'll use, and note the corner radius.  Update ~s~.
+2. *Guardian bin length.* Full unit + scoop needs about 138mm -> 1x4 with about
+   30mm spare.  Alternatives: (a) 1x4 and use the spare as a reserve pocket; (b)
+   2x2 with 4 lanes x 5 (models 1-5 / 6-10), which needs two peg ridges; (c)
+   drop the end scoop on this bin in favor of a side finger notch to fit 1x3.
+3. *Peg-hole convention.* Confirm holes at 2...N+1 with N+1 = full strength, vs.
+   a separate parking hole.
+4. *Labels.* Recessed label area on the closed-end land, embossed unit name, or
+   none.
+5. *Current datasheets.* Farseer weapons (does Eldritch Storm have Blast?), AML
+   profiles, and how leader attachment works in 11th.
+6. *Out of scope for now:* linking bins to each other off the baseplate (side
+   magnets/clips).  Grouping relies on the baseplate.
