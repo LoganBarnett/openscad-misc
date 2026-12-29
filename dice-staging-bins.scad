@@ -29,9 +29,20 @@
 // stacking_lip adds walls and a Gridfinity stacking lip.  The walls are just
 // tall enough that a bin stacked on top rests on the lip and on the dice.
 //
+// lid adds a sliding lid, printed as its own part with mode="lid".  The bin's
+// +X end is left open above the lid, and the lid slides in there, under the
+// stacking lip, on a ledge along each long wall.  The lid's trailing end
+// stands up to complete that end's lip, and is the handle to pull it by.
+// Closed, the lid roofs every die.  Pulled out part way, it uncovers rows
+// from the closed end, and a detent stops it at each row.  The lid also puts
+// a low rib between positions.  A die under the lid cannot lift over a rib,
+// so it cannot slide out when the bin is tipped to cast the open rows.
+//
 // Command line.  --D defines a variable and --o names the output file.
 //
 //   openscad --hardwarnings --D 'lanes=[[10],[10]]' --o out/2x10.stl dice-staging-bins.scad
+//   openscad --hardwarnings --D 'lid=true' --o out/2x10-lidded.stl dice-staging-bins.scad
+//   openscad --hardwarnings --D 'lid=true' --D 'mode="lid"' --o out/2x10-lid.stl dice-staging-bins.scad
 //   openscad --hardwarnings --D 'mode="coupon"' --o out/coupon.stl dice-staging-bins.scad
 //   openscad --D 'show_dice=true' --D 'show_stacked_bin=true' --imgsize=1200,900 \
 //     --viewall --autocenter --o out/2x10-iso.png dice-staging-bins.scad
@@ -55,14 +66,20 @@ lanes = [[10], [10]];
 pegs = true;
 // Walls and a stacking lip, sized so a bin on top rests on the lip and dice.
 stacking_lip = true;
+// A sliding lid, printed on its own with mode="lid".  Needs stacking_lip.
+lid = false;
 
 /* [Mode] */
 // What to render.
-mode = "bin"; // [bin, coupon, section]
+mode = "bin"; // [bin, lid, coupon, section]
 // Preview only: show ghost dice and parked pegs.
 show_dice = false;
 // Preview only: show the feet of a bin stacked on top.
 show_stacked_bin = false;
+// Preview and section mode: show the lid in the bin.
+show_lid = false;
+// Rows the shown lid leaves open, counted from the closed end.  0 is closed.
+lid_open_rows = 0;
 // Section mode: cut across the lanes at position k of the first lane.
 section_position = 2;
 
@@ -120,7 +137,34 @@ peg_stand = 6; // 0.5
 wall_thickness = 1.2; // 0.1
 // Gap between the dice tops and the feet of a stacked bin, for sharp-edged
 // dice.  Real dice have rounded edges, so they sit a little lower than this.
+// Unused with a lid, which sits between the dice and the stacked bin.
 stack_dice_gap = 0; // 0.05
+
+/* [Lid] */
+// Thickness of the lid.  The lip holds the lid down by its beveled edges.  A
+// thin lid leaves no upright edge below the bevel for the detent bumps.
+lid_thickness = 3; // 0.1
+// Gap between the dice tops and the lid, for sharp-edged dice.
+lid_dice_gap = 0.4; // 0.05
+// Gap between the lid and the feet of a bin stacked on top.
+lid_top_gap = 0.35; // 0.05
+// Gap between the lid and the walls and lip around it.
+lid_clearance = 0.25; // 0.05
+// Height of the rib across each V between positions.  A die under the lid
+// cannot lift over a rib, so it cannot slide out when the bin is tipped.  A
+// rounded die edge lets the die lift further, so the rib needs room to spare.
+// 0 leaves the lanes smooth.  The test coupon gets ribs too when lid is on.
+rib_height = 2; // 0.1
+// Slope of each rib's two faces, in degrees from level.  90 is a square step.
+// A steeper rib is shorter, and a gentler one guides a dropped die into place.
+rib_angle = 60; // [30 : 5 : 90]
+// Flat on top of each rib.
+rib_flat = 0.4; // 0.1
+// How far each detent bump on the lid's edge reaches into its groove in the
+// wall.  0 leaves the detents out.
+detent_height = 0.4; // 0.05
+// Length of each detent arm.  A longer arm clicks more softly.
+detent_arm_length = 28; // 0.5
 
 /* [Test coupon] */
 // Peg hole diameters to try, one per position counting from the closed end.
@@ -154,6 +198,22 @@ coupon_positions = is_list(coupon_peg_hole_diameters)
   : 3;
 // The library hard-codes 7mm per height unit rather than naming it.
 gridfinity_unit_height = 7;
+// The lid's leading end stays whole for this length, ahead of the cuts that
+// free the detent arms.
+lid_nose_length = 5;
+// Width of the cuts that free each detent arm.  An arm bends into its cut as
+// its bump rides the wall between grooves.
+lid_cut_width = 0.8;
+// Width of lid each detent arm keeps inboard of its beveled edge.
+detent_arm_body = 1.5;
+// Thinnest edge the lid may have.
+lid_edge_min = 0.3;
+// A detent groove is this much deeper than its bump, and the bump stops this
+// far short of the groove's top when the lid lifts as far as it can.
+detent_slack = 0.1;
+// Shortest detent bump worth printing, and thinnest wall behind a groove.
+detent_bump_min = 0.4;
+detent_wall_min = 0.4;
 
 // ===== Derived values ===== //
 
@@ -211,6 +271,50 @@ lip_overhang_drop = STACKING_LIP[5].y
   + (STACKING_LIP[4].y - STACKING_LIP[5].y)
     * (STACKING_LIP_SIZE.x - wall_thickness) / STACKING_LIP[4].x;
 
+// Ribs sit between positions, so each one lengthens its row.
+ribs = lid && rib_height > 0;
+// Length of each sloped face along the lane.
+rib_ramp = ribs ? rib_height / tan(rib_angle) : 0;
+rib_length = ribs ? 2 * rib_ramp + rib_flat : 0;
+row_pitch = position_pitch + rib_length;
+// A die edge rounded to radius r sits lower than a sharp one by this much
+// per unit of r, so it can lift that much further.
+round_edge_drop = sqrt(2) - 1;
+// How far the lip overhangs the inside of the wall.  The lid's ledges and
+// beveled edges fit under that overhang, so they never narrow the opening.
+lip_reach = STACKING_LIP_SIZE.x - wall_thickness;
+// Height of the flat face at the lip's inner tip.
+lip_land = -STACKING_LIP[5].y;
+// Height of the lip's top above its inner tip.  The library rounds the lip's
+// 45 degree top edge, which lowers the top from the profile's sharp point.
+lip_peak = STACKING_LIP_SIZE.y - STACKING_LIP_FILLET_RADIUS * sqrt(2);
+// How far the lid can lift off its ledges before its bevels meet the lip.
+lid_lift = lid_clearance * sqrt(2);
+// How far a sharp-edged die can lift under the lid: up to the lid, then as
+// far as the lid itself lifts.
+lid_die_lift = lid_dice_gap + lid_lift;
+// The bare wall between the lid's ledge and the lip's support is this much
+// shorter than the lid is thick.  The lid's upright edge faces that wall, and
+// the detent grooves are cut into it.
+lid_edge_loss = -(lid_top_gap + stack_foot_sink + lip_overhang_drop);
+lid_wall_face = lid_thickness - lid_edge_loss;
+detents = lid && detent_height > 0;
+// Each detent bump stands this far out from the lid's edge, and is this tall.
+// A lifted lid carries its bumps up with it, so they stop short of the lip's
+// support by that lift.
+detent_reach = lid_clearance + detent_height;
+detent_bump_height = lid_wall_face - lid_lift - detent_slack;
+detent_groove_depth = detent_height + detent_slack;
+// Each detent bump's point, measured from the lid's leading edge.
+detent_offset = lid_nose_length + lid_cut_width + detent_reach + 0.5;
+// From the lid's leading edge at its last stop to where the +X corners start
+// to round.  The last grooves need that much straight wall.
+lid_engage_min = detent_offset + detent_groove_depth + 0.5;
+// Thinnest lid whose upright edge reaches lid_edge_min and fits its bumps.
+lid_thickness_min = lid_edge_loss
+  + max(lid_edge_min + lid_clearance * tan(22.5),
+        detent_height > 0 ? detent_bump_min + lid_lift + detent_slack : 0);
+
 // ===== Record indices ===== //
 // OpenSCAD has no records, so layouts are positional lists.
 
@@ -232,17 +336,21 @@ HOLE_DIAMETER = 2;
 HOLE_K = 3;
 HOLE_PARKING = 4;
 
-// Body: [size_x, size_y, z_bottom, deck_z, lip_z].  lip_z is the stacking
-// lip's inner tip, or undef with no walls.
+// Body: [size_x, size_y, z_bottom, deck_z, lip_z, lid_z].  lip_z is the
+// stacking lip's inner tip, or undef with no walls.  lid_z is the lid's
+// underside, or undef with no lid.
 BODY_SIZE_X = 0;
 BODY_SIZE_Y = 1;
 BODY_Z0 = 2;
 BODY_DECK = 3;
 BODY_LIP = 4;
+BODY_LID = 5;
 
 // Layout: [lanes, holes, units, body, length_needed, pitch_needed, pitch,
-// width_needed].  units is [x, y, z] in Gridfinity units, with z undef when
-// the walls set the height, or undef entirely for the coupon.
+// width_needed, lid_stops].  units is [x, y, z] in Gridfinity units, with z
+// undef when the walls set the height, or undef entirely for the coupon.
+// lid_stops lists where the lid's leading edge rests: closed first, then one
+// more row open at each stop.
 LAYOUT_LANES = 0;
 LAYOUT_HOLES = 1;
 LAYOUT_UNITS = 2;
@@ -251,6 +359,7 @@ LAYOUT_LENGTH_NEEDED = 4;
 LAYOUT_PITCH_NEEDED = 5;
 LAYOUT_PITCH = 6;
 LAYOUT_WIDTH_NEEDED = 7;
+LAYOUT_LID_STOPS = 8;
 
 // ===== Generic helpers ===== //
 
@@ -281,20 +390,23 @@ function die_reach_above(h, toward) =
   len(pts) == 0 ? 0 : max([for (pt = pts) toward * pt[0]]);
 
 // Spec "Bin length (Y units)", plus the room the stacking walls take.
+// A segment of n positions has n - 1 ribs, so it is n rows less one rib long.
 function lane_run_length(lane) =
   end_wall
-  + sum(lane) * position_pitch
+  + sum(lane) * row_pitch - len(lane) * rib_length
   + (len(lane) - 1) * divider_width
   + scoop_length;
 
 function segment_spans(lane, x_start) = [
   for (i = [0 : len(lane) - 1])
-    let (x0 = x_start + sum_first(lane, i) * position_pitch + i * divider_width)
-    [x0, x0 + lane[i] * position_pitch, lane[i]]
+    let (x0 = x_start + sum_first(lane, i) * row_pitch
+                + i * (divider_width - rib_length))
+    [x0, x0 + lane[i] * row_pitch - rib_length, lane[i]]
 ];
 
 // Spec "Along-lane layout (Y)".  Position k counts from 1 at the closed end.
-function position_x(span, k) = span[SPAN_X0] + position_pitch * (k - 0.5);
+function position_x(span, k) =
+  span[SPAN_X0] + row_pitch * (k - 1) + position_pitch / 2;
 
 // Same-index segments with the same count in adjacent lanes form a block, and
 // a block's dividers must line up.  Returns [lane, lane, segment] for each
@@ -321,12 +433,14 @@ function parameters_ok() =
   all_true([
     for (v = [die_edge, trough_depth, end_wall, divider_width, scoop_length,
               relief_width, floor_min, peg_diameter, peg_hole_diameter,
-              peg_hole_depth, wall_thickness])
+              peg_hole_depth, wall_thickness, lid_thickness, detent_arm_length])
       is_num(v) && v > 0
   ])
   && all_true([
     for (v = [lane_pitch, die_gap, position_slack, relief_depth, peg_clearance,
-              land_min, peg_hole_min_wall, peg_stand, stack_dice_gap])
+              land_min, peg_hole_min_wall, peg_stand, stack_dice_gap,
+              lid_dice_gap, lid_top_gap, lid_clearance, rib_height, rib_flat,
+              detent_height])
       is_num(v) && v >= 0
   ]);
 
@@ -334,10 +448,32 @@ function parameters_ok() =
 // first so later arithmetic never runs on malformed values.
 function layout(lanes, with_pegs, coupon) =
   assert(parameters_ok(),
-    "die, trough, end, relief, peg, wall, and gap dimensions must be numbers, positive where a size is required")
-  assert(is_bool(with_pegs) && is_bool(stacking_lip) && is_bool(show_dice)
-         && is_bool(show_stacked_bin),
-    "pegs, stacking_lip, show_dice, and show_stacked_bin must be true or false")
+    "die, trough, end, relief, peg, wall, lid, and gap dimensions must be numbers, positive where a size is required")
+  assert(is_bool(with_pegs) && is_bool(stacking_lip) && is_bool(lid)
+         && is_bool(show_dice) && is_bool(show_stacked_bin) && is_bool(show_lid),
+    "pegs, stacking_lip, lid, show_dice, show_stacked_bin, and show_lid must be true or false")
+  assert(!lid || stacking_lip,
+    "lid needs stacking_lip: the lid slides under the lip")
+  assert(!lid || lip_reach >= 1,
+    str("lid: wall_thickness ", wall_thickness, " leaves the lip overhanging the wall by ",
+        lip_reach, "; the lid's edges need at least 1 to tuck under"))
+  assert(!lid || lid_thickness >= lid_thickness_min - 1e-9,
+    str("lid_thickness ", lid_thickness, " leaves too little upright edge below the lid's bevel",
+        detent_height > 0 ? " for its detent bumps" : "", "; needs >= ", lid_thickness_min))
+  assert(!detents || detent_reach <= lid_cut_width - 0.1 + 1e-9,
+    str("detent_height ", detent_height, " plus lid_clearance ", lid_clearance,
+        " is more than a detent arm can bend; together they may be at most ",
+        lid_cut_width - 0.1))
+  assert(!detents || wall_thickness - detent_groove_depth >= detent_wall_min - 1e-9,
+    str("detent_height ", detent_height, " leaves ", wall_thickness - detent_groove_depth,
+        " of wall behind each detent groove; needs >= ", detent_wall_min))
+  assert(is_num(rib_angle) && rib_angle > 0 && rib_angle <= 90,
+    str("rib_angle must be over 0 and at most 90, not ", rib_angle))
+  assert(!ribs || rib_height >= lid_die_lift + 0.4,
+    str("rib_height ", rib_height, " must be at least 0.4 over the ", lid_die_lift,
+        " a die can lift under the lid, or the die could pass over a rib"))
+  assert(!ribs || rib_length >= 0.4,
+    str("ribs are ", rib_length, " long, too thin to print; raise rib_flat or lower rib_angle"))
   assert(lanes_shape_ok(lanes),
     str("lanes must be a non-empty list of non-empty lists of whole numbers >= 1, not ", lanes))
   assert(trough_tilt >= 0 && trough_tilt < 45,
@@ -353,6 +489,7 @@ function layout_checked(lanes, with_pegs, coupon) =
   let (
     lane_count = len(lanes),
     walls = stacking_lip && !coupon,
+    with_lid = lid && !coupon,
     wall_in = walls ? wall_thickness : 0,
     lip_in = max(wall_thickness, STACKING_LIP_SIZE.x),
     widest_hole = coupon ? max(coupon_peg_hole_diameters) : peg_hole_diameter,
@@ -368,12 +505,20 @@ function layout_checked(lanes, with_pegs, coupon) =
     deck = is_undef(units_z) ? deck_min : units_z * gridfinity_unit_height,
     apex_z = deck - trough_depth,
     dice_top_z = apex_z + die_top_height,
-    lip_z = walls ? dice_top_z + stack_foot_sink + stack_dice_gap : undef,
+    // The lid slides between the dice and the feet of a stacked bin, so it
+    // raises the lip by its own thickness and its two gaps.
+    lid_z = with_lid ? dice_top_z + lid_dice_gap : undef,
+    lip_z = !walls ? undef
+      : with_lid ? lid_z + lid_thickness + lid_top_gap + stack_foot_sink
+      : dice_top_z + stack_foot_sink + stack_dice_gap,
     // Lowest point of the lip support that hangs over the inside of the
     // wall, measured from the V point.
     overhang_h = walls && wall_thickness < STACKING_LIP_SIZE.x
       ? lip_z + lip_overhang_drop - apex_z
       : undef,
+    // Lowest point of the lid's ledges, measured the same way.  The ledges
+    // are as deep as the lip's overhang.
+    ledge_h = with_lid ? lid_z - lip_reach - apex_z : undef,
 
     // Across Y.
     pitch_needed = lane_count < 2 ? 0 : max(die_pitch, land_pitch),
@@ -383,13 +528,15 @@ function layout_checked(lanes, with_pegs, coupon) =
     need_minus = max(
       wall_in + rim_reach_shallow + land_min,
       wall_in + die_reach_shallow + (walls ? die_gap : 0),
-      is_undef(overhang_h) ? 0 : lip_in + die_reach_above(overhang_h, -1) + die_gap
+      is_undef(overhang_h) ? 0 : lip_in + die_reach_above(overhang_h, -1) + die_gap,
+      is_undef(ledge_h) ? 0 : lip_in + die_reach_above(ledge_h, -1) + die_gap
     ),
     need_plus = max(
       wall_in + (with_pegs
         ? peg_offset + hole_half
         : max(rim_reach_steep + land_min, die_reach_steep + (walls ? die_gap : 0))),
-      is_undef(overhang_h) ? 0 : lip_in + die_reach_above(overhang_h, 1) + die_gap
+      is_undef(overhang_h) ? 0 : lip_in + die_reach_above(overhang_h, 1) + die_gap,
+      is_undef(ledge_h) ? 0 : lip_in + die_reach_above(ledge_h, 1) + die_gap
     ),
     width_needed = need_minus + (lane_count - 1) * pitch + need_plus,
     units_y = coupon ? undef : units_for(width_needed),
@@ -398,9 +545,15 @@ function layout_checked(lanes, with_pegs, coupon) =
     // Along X.  The parking hole sits half a position past the last die.
     run = max([for (lane = lanes) lane_run_length(lane)]),
     peg_run = with_pegs && !coupon
-      ? end_wall + position_pitch * (lanes[0][0] + 0.5) + hole_half
+      ? end_wall + row_pitch * lanes[0][0] + position_pitch / 2 + hole_half
       : 0,
-    length_needed = 2 * wall_in + max(run, peg_run),
+    // At its last stop the lid leaves every row of the first lane open.  Its
+    // detents must still be short of the +X corners there.
+    lid_run = with_lid
+      ? lane_run_length(lanes[0]) - scoop_length + rib_length / 2 + lid_engage_min
+        + max(r_base - wall_thickness, 0)
+      : 0,
+    length_needed = 2 * wall_in + max(run, peg_run, lid_run),
     units_x = coupon ? undef : units_for(length_needed),
     size_x = coupon ? length_needed : outer_size(units_x),
     x_start = -size_x / 2 + wall_in + end_wall,
@@ -432,13 +585,33 @@ function layout_checked(lanes, with_pegs, coupon) =
       for (i = [0 : lane_count - 1])
         if (len(lanes[i]) != 1 || lanes[i][0] != lanes[0][0]) i
     ],
+    // The lid's leading edge stops midway between rows of the first lane:
+    // over a rib, over a divider, or just past the last row.  Closed comes
+    // first, and each stop after it leaves one more row open.  The stops
+    // follow the first lane even where another lane's rows do not line up.
+    first_spans = records[0][LANE_SPANS],
+    lid_stops = !with_lid ? [] : concat(
+      [-size_x / 2 + wall_in + lid_clearance],
+      [for (s = [0 : len(first_spans) - 1], k = [1 : first_spans[s][SPAN_COUNT]])
+        let (span = first_spans[s],
+             at_divider = k == span[SPAN_COUNT] && s < len(first_spans) - 1,
+             gap = at_divider ? divider_width : rib_length)
+        span[SPAN_X0] + (k - 1) * row_pitch + position_pitch + gap / 2]
+    ),
     // With walls, a standing peg must stay under a stacked bin's feet, and
-    // under the lip's overhang if it stands beneath it.
+    // under the lip's overhang if it stands beneath it.  With a lid it must
+    // stay under the lid, or under the lid's ledge if it stands beneath that.
     peg_under_lip = walls && with_pegs
       && peg_y + peg_radius > size_y / 2 - lip_in,
-    peg_room = !walls ? undef
-      : min(lip_z - stack_foot_sink, peg_under_lip ? lip_z + lip_overhang_drop : lip_z) - deck,
-    peg_too_tall = walls && with_pegs && peg_stand > peg_room + 1e-9
+    peg_ceiling = !walls ? undef
+      : with_lid ? (peg_under_lip ? lid_z - lip_reach : lid_z)
+      : min(lip_z - stack_foot_sink, peg_under_lip ? lip_z + lip_overhang_drop : lip_z),
+    peg_room = !walls ? undef : peg_ceiling - deck,
+    peg_too_tall = walls && with_pegs && peg_stand > peg_room + 1e-9,
+    // Longest detent arm that leaves the lid's trailing end whole for as long
+    // as its nose.
+    detent_arm_max = !with_lid ? undef
+      : size_x - wall_in - lid_clearance - 2 * lid_nose_length - lid_cut_width
   )
   assert(lane_pitch == 0 || lane_count < 2 || lane_pitch >= die_pitch - 1e-9,
     str("die collision: lane_pitch ", lane_pitch, " leaves less than die_gap ", die_gap,
@@ -459,12 +632,16 @@ function layout_checked(lanes, with_pegs, coupon) =
     str("pegs need every lane to be one segment with the same count; lanes ", uneven,
         " differ from lane 0.  Set pegs=false for this layout"))
   assert(!peg_too_tall,
-    str("peg too tall: peg_stand ", peg_stand, " would hit a stacked bin; pegs can stand ",
+    str("peg too tall: peg_stand ", peg_stand, " would hit ",
+        with_lid ? "the lid or its ledge" : "a stacked bin", "; pegs can stand ",
         peg_room, " above the deck"))
+  assert(!with_lid || !detents || detent_arm_length <= detent_arm_max + 1e-9,
+    str("detent_arm_length ", detent_arm_length, " would cut through this lid's trailing end;",
+        " at most ", detent_arm_max))
   [records, holes,
    coupon ? undef : [units_x, units_y, units_z],
-   [size_x, size_y, z0, deck, lip_z],
-   length_needed, pitch_needed, pitch, width_needed];
+   [size_x, size_y, z0, deck, lip_z, lid_z],
+   length_needed, pitch_needed, pitch, width_needed, lid_stops];
 
 function units_for_height(height) = ceil(height / gridfinity_unit_height - 1e-9);
 
@@ -517,6 +694,31 @@ module report(L, title) {
     echo(str("a stacked bin's feet rest at ", lip_z - stack_foot_sink,
              ", which is ", stack_foot_sink, " below the lip tip"));
     echo(str("each bin adds ", lip_z - stack_foot_sink, " to a stack"));
+    if (!is_undef(body[BODY_LID])) {
+      stops = L[LAYOUT_LID_STOPS];
+      lid_z = body[BODY_LID];
+      echo(str("lid underside: ", lid_z, ", top: ", lid_z + lid_thickness));
+      echo(str("lid length: ", body[BODY_SIZE_X] / 2 - stops[0], "; at its last stop ",
+               body[BODY_SIZE_X] / 2 - stops[len(stops) - 1], " of it stays in the bin"));
+      echo(str("lid height at its upstand: ", lip_z + lip_peak - lid_z,
+               "; elsewhere ", lid_thickness));
+      echo(str("lid stops, leading edge x, closed first: ", stops));
+      if (detents) {
+        echo(str("detent bumps: ", detent_bump_height, " tall, ", detent_height,
+                 " into grooves that leave ", wall_thickness - detent_groove_depth,
+                 " of wall"));
+      } else {
+        echo("NOTICE: detent_height is 0, so nothing holds the lid at a stop");
+      }
+      if (ribs) {
+        echo(str("ribs: ", rib_height, " tall, ", rib_length, " long; row pitch ", row_pitch));
+        echo(str("a sharp-edged die under the lid can lift ", lid_die_lift,
+                 "; the ribs hold dice with edges rounded up to radius ",
+                 (rib_height - lid_die_lift) / round_edge_drop));
+      } else {
+        echo("NOTICE: rib_height is 0, so tipping the bin can slide dice out from under the lid");
+      }
+    }
   } else if (!is_undef(units) && units[2] > 2) {
     echo(str("NOTICE: bin is ", units[2], " units tall; 2 units would leave a floor of ",
              2 * gridfinity_unit_height - trough_depth - relief_bottom - BASE_HEIGHT,
@@ -561,10 +763,47 @@ module relief_profile() {
       square([relief_width, relief_depth + relief_width / 2]);
 }
 
-module segment_cut(x0, x1) {
-  along_x(x0, x1) {
-    v_profile();
-    relief_profile();
+// One segment's V and relief.  With ribs on, each position is cut on its own
+// and a rib is left between neighbors.  The relief stops at each rib, so the
+// rib stays solid underneath.
+module segment_cut(span) {
+  if (ribs) {
+    for (k = [1 : span[SPAN_COUNT]]) {
+      x_k = span[SPAN_X0] + (k - 1) * row_pitch;
+      along_x(x_k, x_k + position_pitch) {
+        v_profile();
+        relief_profile();
+      }
+      if (k < span[SPAN_COUNT]) {
+        rib_cut(x_k + position_pitch);
+      }
+    }
+  } else {
+    along_x(span[SPAN_X0], span[SPAN_X1]) {
+      v_profile();
+      relief_profile();
+    }
+  }
+}
+
+// A low rib across the lane, left by cutting the V shallower between two
+// positions.  It slopes up at rib_angle from each position to a flat on top.
+// Each slope gets its own hull because the cut over a rib is not convex.
+module rib_cut(x0) {
+  x1 = x0 + rib_length;
+  hull() {
+    along_x(x0 - eps, x0) v_profile();
+    translate([0, 0, rib_height])
+      along_x(x0 + rib_ramp, x0 + rib_ramp + eps) v_profile();
+  }
+  if (rib_flat > 0) {
+    translate([0, 0, rib_height])
+      along_x(x0 + rib_ramp, x1 - rib_ramp) v_profile();
+  }
+  hull() {
+    translate([0, 0, rib_height])
+      along_x(x1 - rib_ramp - eps, x1 - rib_ramp) v_profile();
+    along_x(x1, x1 + eps) v_profile();
   }
 }
 
@@ -589,7 +828,7 @@ module scoop_cut(x0) {
 module lane_cuts(lane, apex_z) {
   translate([0, lane[LANE_Y], apex_z]) {
     for (span = lane[LANE_SPANS]) {
-      segment_cut(span[SPAN_X0], span[SPAN_X1]);
+      segment_cut(span);
     }
     scoop_cut(lane[LANE_SCOOP_X]);
   }
@@ -646,8 +885,8 @@ module stacking_walls(L) {
     profile_wall(lip_z - BASE_HEIGHT);
 }
 
-// Everything that prints: feet, carved deck, and walls with the lip.
-module bin_solid(L) {
+// Feet, carved deck, and walls with the lip.
+module bin_shell(L) {
   units = L[LAYOUT_UNITS];
   union() {
     gridfinityBase(
@@ -663,6 +902,211 @@ module bin_solid(L) {
       stacking_walls(L);
     }
   }
+}
+
+// Everything that prints in the bin.  A lid adds its opening, ledges, and
+// detent grooves to the shell.  The opening is cut before the ledges go in,
+// so its floor and the ledges' tops never share a face in a difference.
+module bin_solid(L) {
+  if (is_undef(L[LAYOUT_BODY][BODY_LID])) {
+    bin_shell(L);
+  } else {
+    difference() {
+      union() {
+        difference() {
+          bin_shell(L);
+          lid_opening(L);
+        }
+        lid_ledges(L);
+      }
+      if (detents) {
+        detent_grooves(L);
+      }
+    }
+  }
+}
+
+// ===== Lid ===== //
+
+// The cavity's outline at the lid, inset by `inset`.  The lid comes in from
+// +X, so the outline runs out past that end of the bin.
+module lid_outline(body, inset) {
+  radius = max(r_base - wall_thickness - inset, 0);
+  x0 = -body[BODY_SIZE_X] / 2 + wall_thickness + inset;
+  x1 = body[BODY_SIZE_X] / 2 + r_base;
+  half_y = body[BODY_SIZE_Y] / 2 - wall_thickness - inset;
+  translate([x0 + radius, -half_y + radius])
+    if (radius > 0) {
+      offset(r = radius)
+        square([x1 - x0 - 2 * radius, 2 * (half_y - radius)]);
+    } else {
+      square([x1 - x0, 2 * half_y]);
+    }
+}
+
+module lid_slab(body, inset, z0, z1) {
+  translate([0, 0, z0])
+    linear_extrude(height = z1 - z0)
+      lid_outline(body, inset);
+}
+
+// Heights of the lid's beveled edge as [edge_top, bevel_top].  The lip's
+// support meets the wall at lip_z + lip_overhang_drop and rises 45 degrees to
+// the lip's tip.  The lid's edge follows it, lid_clearance away: a short
+// upright face up to edge_top, then the bevel up to bevel_top.
+function lid_bevel(body) =
+  let (bevel_z = body[BODY_LIP] + lip_overhang_drop)
+  [bevel_z - lid_clearance * tan(22.5),
+   bevel_z + lip_reach + lid_clearance * (1 - sqrt(2))];
+
+// The lid where it sits when closed.  Its long edges and its leading end are
+// beveled to tuck under the lip's support, which holds the lid down when the
+// bin is turned over.  Its trailing end is flush with the outside of the bin
+// and carries the piece of lip that the bin's open end leaves out.
+module lid_solid(L) {
+  body = L[LAYOUT_BODY];
+  lid_z = body[BODY_LID];
+  top_z = lid_z + lid_thickness;
+  bevel = lid_bevel(body);
+  tip_inset = lip_reach + lid_clearance;
+  lead_x = L[LAYOUT_LID_STOPS][0];
+  wall_y = body[BODY_SIZE_Y] / 2 - wall_thickness;
+  difference() {
+    intersection() {
+      union() {
+        hull() {
+          lid_slab(body, lid_clearance, lid_z, bevel[0]);
+          lid_slab(body, tip_inset, bevel[1] - eps, bevel[1]);
+        }
+        lid_slab(body, tip_inset, lid_z, top_z);
+      }
+      // Trims the trailing end to the bin's outline, rounded corners included.
+      rounded_block(body[BODY_SIZE_X], body[BODY_SIZE_Y], lid_z - 1, top_z + 1);
+    }
+    if (detents) {
+      for (side = [-1, 1]) {
+        scale([1, side, 1])
+          detent_arm_cut(lead_x, wall_y, lid_z);
+      }
+    }
+  }
+  lid_upstand(L);
+  if (detents) {
+    for (side = [-1, 1]) {
+      scale([1, side, 1])
+        translate([lead_x + detent_offset, wall_y - lid_clearance, lid_z])
+          detent_wedge(detent_reach, detent_bump_height);
+    }
+  }
+}
+
+// The piece of stacking lip that the bin's open end leaves out, standing on
+// the lid's trailing end.  It is cut from the library's own lip, so a bin
+// stacked on top seats on it as on the rest.  It is also the handle to pull
+// the lid by.
+module lid_upstand(L) {
+  body = L[LAYOUT_BODY];
+  units = L[LAYOUT_UNITS];
+  lip_z = body[BODY_LIP];
+  top_z = body[BODY_LID] + lid_thickness;
+  half_y = body[BODY_SIZE_Y] / 2 - wall_thickness - lip_reach - lid_clearance;
+  // Without render() the preview draws lip from outside the box as well.
+  render(convexity = 4)
+    intersection() {
+      block_wall(units[0], units[1], grid_pitch)
+        profile_wall(lip_z - BASE_HEIGHT);
+      translate([body[BODY_SIZE_X] / 2 - r_base + eps, -half_y, top_z - eps])
+        cube([r_base + 1, 2 * half_y, lip_z - top_z + STACKING_LIP_SIZE.y + 1]);
+    }
+}
+
+// The cuts that free one detent arm, on the +Y edge.  The arm is a strip of
+// the lid's edge, fixed at its trailing end, with a bump on the outside of
+// its free end.  The bump sits in a groove in the wall at each stop.  Between
+// stops it rides the wall, which bends the arm in toward the long cut.
+module detent_arm_cut(lead_x, wall_y, lid_z) {
+  // The arm's inner face.
+  arm_y = wall_y - lip_reach - lid_clearance - detent_arm_body;
+  translate([lead_x + lid_nose_length, arm_y - lid_cut_width, lid_z - 1]) {
+    cube([lid_cut_width + detent_arm_length, lid_cut_width, lid_thickness + 2]);
+    cube([lid_cut_width, wall_y - arm_y + lid_cut_width + 1, lid_thickness + 2]);
+  }
+}
+
+// A wedge standing on z = 0 and pointing along +Y, `reach` from its base to
+// its point, with 45 degree flanks.  It is both the detent bump and, a little
+// larger, the groove the bump sits in.
+module detent_wedge(reach, height) {
+  linear_extrude(height = height)
+    polygon([[-reach - eps, -eps], [reach + eps, -eps], [0, reach]]);
+}
+
+// The ledges the lid slides on, one along each long wall.  They are as deep
+// as the lip's overhang, so they never narrow the opening the dice leave by.
+// A 45 degree corbel carries each one, so it prints without support.
+module lid_ledges(L) {
+  body = L[LAYOUT_BODY];
+  lid_z = body[BODY_LID];
+  wall_y = body[BODY_SIZE_Y] / 2 - wall_thickness;
+  intersection() {
+    for (side = [-1, 1]) {
+      scale([1, side, 1])
+        along_x(-body[BODY_SIZE_X] / 2 + wall_thickness - eps, body[BODY_SIZE_X] / 2)
+          polygon([
+            [wall_y + eps, lid_z],
+            [wall_y - lip_reach, lid_z],
+            [wall_y + eps, lid_z - lip_reach - eps]
+          ]);
+    }
+    rounded_block(body[BODY_SIZE_X] - 2 * outer_skin, body[BODY_SIZE_Y] - 2 * outer_skin,
+                  body[BODY_DECK], lid_z + eps, r_base - outer_skin);
+  }
+}
+
+// The lid's way in: the cavity's cross-section from the lid up, carried
+// straight out through the +X end from where the corners start to round.  The
+// end wall below still closes the bin.  The corners keep their lip, and the
+// lid's upstand fills the gap between them, so nothing has to bridge it.
+module lid_opening(L) {
+  body = L[LAYOUT_BODY];
+  lid_z = body[BODY_LID];
+  lip_z = body[BODY_LIP];
+  bevel_z = lip_z + lip_overhang_drop;
+  top_z = lip_z + STACKING_LIP_SIZE.y + 1;
+  wall_y = body[BODY_SIZE_Y] / 2 - wall_thickness;
+  tip_y = wall_y - lip_reach;
+  along_x(body[BODY_SIZE_X] / 2 - r_base + eps, body[BODY_SIZE_X] / 2 + 1)
+    polygon([
+      [-wall_y, lid_z],
+      [wall_y, lid_z],
+      [wall_y, bevel_z],
+      [tip_y, lip_z - lip_land],
+      [tip_y, top_z],
+      [-tip_y, top_z],
+      [-tip_y, lip_z - lip_land],
+      [-wall_y, bevel_z]
+    ]);
+}
+
+// An upright groove in each long wall wherever a detent bump rests at a stop.
+// It spans the bare wall between the ledge and the lip's support.
+module detent_grooves(L) {
+  body = L[LAYOUT_BODY];
+  wall_y = body[BODY_SIZE_Y] / 2 - wall_thickness;
+  for (stop = L[LAYOUT_LID_STOPS], side = [-1, 1]) {
+    scale([1, side, 1])
+      translate([stop + detent_offset, wall_y, body[BODY_LID]])
+        detent_wedge(detent_groove_depth, lid_wall_face);
+  }
+}
+
+// The lid slid out to leave open_rows rows uncovered.
+module lid_at(L, open_rows) {
+  stops = L[LAYOUT_LID_STOPS];
+  assert(is_whole_number(open_rows) && open_rows >= 0 && open_rows < len(stops),
+    str("lid_open_rows must be a whole number from 0 to ", len(stops) - 1, ", not ", open_rows));
+  translate([stops[open_rows] - stops[0], 0, 0])
+    lid_solid(L);
 }
 
 // ===== Ghosts (preview only) ===== //
@@ -720,6 +1164,21 @@ module dice_bin(lanes, pegs) {
     color("plum", 0.5)
       stacked_feet(L);
   }
+  if (show_lid && $preview && !is_undef(L[LAYOUT_BODY][BODY_LID])) {
+    color("seagreen", 0.85)
+      lid_at(L, lid_open_rows);
+  }
+}
+
+// The lid for the bin that the same lanes and pegs describe, set on the bed
+// the way up it sits in the bin.  Nothing on it overhangs that way up.
+module lid_part(lanes, pegs) {
+  assert(lid, "mode=\"lid\" needs lid=true, so the lid matches the bin it is printed for");
+  L = layout(lanes, pegs, false);
+  report(L, "lid");
+  color("seagreen")
+    translate([0, 0, -L[LAYOUT_BODY][BODY_LID]])
+      lid_solid(L);
 }
 
 // Spec "Test coupon (print first)": a flat block with no Gridfinity base, two
@@ -777,6 +1236,14 @@ module section_view(lanes, pegs) {
         section_frame(x_k)
           bin_solid(L);
 
+  if (show_lid && !is_undef(body[BODY_LID])) {
+    color("seagreen")
+      linear_extrude(height = 0.2)
+        projection(cut = true)
+          section_frame(x_k)
+            lid_at(L, lid_open_rows);
+  }
+
   // Ghost dice at positions whose centers lie on the section plane.
   color("deepskyblue")
     linear_extrude(height = 0.3)
@@ -826,10 +1293,12 @@ module section_view(lanes, pegs) {
 
 if (mode == "bin") {
   dice_bin(lanes, pegs);
+} else if (mode == "lid") {
+  lid_part(lanes, pegs);
 } else if (mode == "coupon") {
   test_coupon();
 } else if (mode == "section") {
   section_view(lanes, pegs);
 } else {
-  assert(false, str("mode must be \"bin\", \"coupon\", or \"section\", not ", mode));
+  assert(false, str("mode must be \"bin\", \"lid\", \"coupon\", or \"section\", not ", mode));
 }
